@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.2.0
+
+- Native GitHub PR updates now use destination-specific consent. An unverifiable target requires a literal destination rather than an approval.
+
 ## 3.1.0
 
 - Outside a Git checkout, recognized GitHub writes to a known repository now request one-shot approval for that destination.

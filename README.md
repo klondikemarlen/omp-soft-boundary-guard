@@ -8,6 +8,7 @@ Opt-in OMP extension that requires one-shot approval for recognized external Git
 - Mutating Git commands that resolve to a local checkout, including `git push`.
 - `gh issue` creation and updates, `gh pr` creation and updates, and mutating `gh api` requests.
 - Supported `xd://github` issue and pull-request writes.
+- Native `github` tool `pr_update` operations.
 - Supported Python GitHub CLI calls submitted through `eval` or a standalone quoted Python heredoc.
 
 When the active checkout and target resolve to different GitHub repositories, the installed extension blocks recognized GitHub writes before execution and requests the standard OMP Ask. The question shows the destination and command or Python code. Rejecting keeps that invocation blocked; approving permits one exact retry. Other recognized external mutations log a warning and proceed. Same-boundary mutations remain silent unless a reviewed policy produces an advisory warning.
@@ -15,6 +16,8 @@ When the active checkout and target resolve to different GitHub repositories, th
 Outside a Git checkout, a recognized GitHub write to a known repository also requests one-shot approval: the form names the destination even though there is no current repository. A checkout without a recognizable GitHub origin is not treated as a missing checkout.
 
 For a recognized `gh api` write with `{owner}` or `{repo}` in the endpoint's repository coordinates, the guard does not guess the shell's destination from `origin` or the extension's environment. If the invocation itself identifies the GitHub host and repository, the guard compares the resolved destination as usual. Otherwise it stops the write, even without a UI, and tells you to replace the placeholders with the intended literal owner and repository. This does not rewrite the command or grant approval. Read-only requests are unchanged.
+
+For native `pr_update`, use a full `https://github.com/OWNER/REPO/pull/NUMBER` URL, or a PR number and a qualified `github.com/OWNER/REPO` repository. The guard compares the verified destination to the invoking repository. When it cannot verify the destination, it stops with corrective guidance instead of asking you to approve a guess. This repository check is separate from OMP’s execution approval.
 
 Apart from the exceptions above, read-only operations, unknown or malformed operations, dynamic or ambiguous commands, unresolved paths, unresolved repositories, missing checkout information, unavailable UI, and guard errors fail open. This is approval protection for supported operations, not a hard execution sandbox. The underlying tool remains responsible for validating anything the guard cannot classify confidently.
 Static GraphQL queries and every GraphQL mutation pass through without a warning when their target cannot be resolved.

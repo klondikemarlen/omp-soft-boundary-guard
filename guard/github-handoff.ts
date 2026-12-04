@@ -1,5 +1,5 @@
 import type { ToolCallEvent } from "../extension/contract.ts";
-import { checkoutOriginRepository, currentCheckoutRepository, currentCheckoutRoot } from "../git/current-checkout.ts";
+import { checkoutOriginRepository, currentCheckoutRepository, resolveCheckoutRoot } from "../git/current-checkout.ts";
 import { pushRepositories } from "../git/push-repository.ts";
 import { gitPushWrite } from "../git/push-write.ts";
 import { pinGitHubDeviceRepository } from "../github/device-write.ts";
@@ -93,14 +93,14 @@ export function githubHandoff(event: ToolCallEvent, cwd: string, pythonSource?: 
     }
   }
 
-  const checkoutRoot = currentCheckoutRoot(cwd);
+  const checkoutRoot = resolveCheckoutRoot(cwd);
   const currentRepository = checkoutRoot ? checkoutOriginRepository(checkoutRoot) : undefined;
   if (write.action === "GitHub issue creation" && write.targetUnresolved) {
     return { decision: "allow", action: write.action, currentRepository, target: undefined };
   }
 
   const revisedInput = write.target ? pinGitHubDeviceRepository(event.input, write.target) : undefined;
-  const decision = guardDecision(write, checkoutRoot ? currentRepository : null);
+  const decision = guardDecision(write, checkoutRoot === null ? null : currentRepository);
   if (decision.allow) {
     return { decision: "allow", action: write.action, currentRepository, target: write.target, input: revisedInput };
   }

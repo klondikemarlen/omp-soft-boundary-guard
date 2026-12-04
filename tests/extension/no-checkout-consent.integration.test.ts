@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -84,4 +84,34 @@ test("when a checkout has no origin, preserves the existing unresolved-origin po
 
   // Assert
   expect(result).toBeUndefined();
+});
+
+test("when Git cannot inspect the invoking directory, does not ask based on a failed lookup", async () => {
+  // Arrange
+  const missingDirectory = join(directory, "missing");
+  const instance = installedGuard();
+
+  // Act
+  const result = await instance.handler(createIssue, context(missingDirectory));
+
+  // Assert
+  expect(result).toBeUndefined();
+});
+
+test("when Git times out, does not interpret the failure as a confirmed absence of a checkout", async () => {
+  // Arrange
+  const originalPath = process.env.PATH;
+  writeFileSync(join(directory, "git"), "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+  const instance = installedGuard();
+  try {
+    process.env.PATH = `${directory}:${originalPath}`;
+
+    // Act
+    const result = await instance.handler(createIssue, context(directory));
+
+    // Assert
+    expect(result).toBeUndefined();
+  } finally {
+    process.env.PATH = originalPath;
+  }
 });

@@ -219,7 +219,7 @@ describe("installed default GitHub enforcement", () => {
   describe("external issue comments with quoted heredoc stdin", () => {
     function comment(body: string) {
       const command = [
-        `gh issue comment 354 --repo ${external} --body-file - <<'COMMENT'`,
+        `set -e; gh issue comment 354 --repo ${external} --body-file - <<'COMMENT'`,
         body,
         "COMMENT",
         `gh issue view 354 --repo ${external} --comments`,

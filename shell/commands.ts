@@ -4,7 +4,7 @@ const COMMAND_BOUNDARIES: Record<string, true> = { "&&": true, "||": true, ";": 
 const REDIRECTIONS: Record<string, true> = { "<": true, ">": true, ">>": true, "<&": true, ">&": true, "<<<": true };
 
 // Only split the heredoc form we can recognize without interpreting shell code.
-const ISSUE_COMMENT_HEREDOC = /^([ \t]*gh[ \t]+issue[ \t]+comment[ \t][^\n]*)<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\n/;
+const ISSUE_COMMENT_HEREDOC = /^[ \t]*(?:set[ \t]+-e[ \t]*;[ \t]*)?(gh[ \t]+issue[ \t]+comment[ \t][^\n]*)<<[ \t]*(['"])([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\n/;
 const SIMPLE_SHELL_LINE = /^(?:[^'"`$\\#{}()<\r\n]|<(?!<)|'[^'\r\n]*'|"[^"`$\\\r\n]*")*$/;
 const COMPOUND_COMMAND_WORDS = new Set([
   "if", "then", "elif", "else", "fi",

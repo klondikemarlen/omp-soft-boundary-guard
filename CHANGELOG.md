@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.0
+
+- A recognized `gh api` write with an unverifiable repository placeholder now stops with instructions to name the intended repository. There is no approval form for an unknown destination. Read-only requests are unchanged.
+- **Breaking for handoff consumers:** handle `decision: "block"` by displaying `reason` and stopping. Only `decision: "ask"` carries an approval form.
+
 ## 2.1.17
 
 - A `set -e;` prefix no longer makes paths in a quoted issue comment look like destination repositories. Explicit external comments still require one-shot approval.

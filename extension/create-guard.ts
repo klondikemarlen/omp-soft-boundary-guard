@@ -21,7 +21,7 @@ export type BoundaryGuardOptions = {
 type AllowedHandoff = Extract<RepositoryMutationHandoff, { decision: "allow" }>;
 type AskHandoff = Extract<RepositoryMutationHandoff, { decision: "ask" }>;
 
-function shouldEnforce(
+function shouldEnforceConfirmation(
   enforce: BoundaryGuardOptions["enforce"],
   handoff: RepositoryMutationHandoff,
 ): boolean {
@@ -196,10 +196,10 @@ function requestConfirmation(
 export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}): (pi: ExtensionAPI) => void {
   return (pi) => {
     const authorization = new AuthorizationState();
-    const tracksAuthorization = options.enforce === true || options.enforce === "github";
+    const enforceRepositoryBoundary = options.enforce === true || options.enforce === "github";
     let lastObservedCwd: string | undefined;
     pi.on("tool_result", (event) => {
-      if (tracksAuthorization) {
+      if (enforceRepositoryBoundary) {
         authorization.record(event);
       }
     });
@@ -207,14 +207,10 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
     pi.on("tool_call", async (event, context): Promise<ToolCallResult> => {
       let revisedInput: ToolInput | undefined;
       try {
-        const configuredPolicy = context.boundaryPolicy ?? options.policy;
-        const activePolicy = isActiveBoundaryPolicy(configuredPolicy) ? configuredPolicy : undefined;
-        const classifier = classifierFor(activePolicy, options, context, context.boundaryClassifier);
         const resolvedHandoff = repositoryMutationHandoff(event, context.cwd);
         revisedInput = resolvedHandoff.input;
-        let handoff = resolvedHandoff;
         let checkoutRoot: string | undefined;
-        if (tracksAuthorization && !shouldEnforce(options.enforce, resolvedHandoff)) {
+        if (enforceRepositoryBoundary && !shouldEnforceConfirmation(options.enforce, resolvedHandoff)) {
           const mayAffectLiveState = authorization.hasLiveState &&
             (resolvedHandoff.action !== undefined || context.cwd !== lastObservedCwd);
           const isExternalAsk = event.toolName === "ask" &&
@@ -230,6 +226,19 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
             lastObservedCwd = context.cwd;
           }
         }
+
+        if (resolvedHandoff.decision === "block") {
+          if (enforceRepositoryBoundary) {
+            return { block: true, reason: resolvedHandoff.reason };
+          }
+          console.warn(`Soft boundary warning: ${resolvedHandoff.reason} The operation will proceed.`);
+          return undefined;
+        }
+
+        const configuredPolicy = context.boundaryPolicy ?? options.policy;
+        const activePolicy = isActiveBoundaryPolicy(configuredPolicy) ? configuredPolicy : undefined;
+        const classifier = classifierFor(activePolicy, options, context, context.boundaryClassifier);
+        let handoff = resolvedHandoff;
 
         if (
           handoff.decision === "allow" &&
@@ -267,7 +276,7 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
           }
           return inputResult(revisedInput);
         }
-        if (!shouldEnforce(options.enforce, handoff)) {
+        if (!shouldEnforceConfirmation(options.enforce, handoff)) {
           console.warn(warningFor(handoff));
           return inputResult(revisedInput);
         }

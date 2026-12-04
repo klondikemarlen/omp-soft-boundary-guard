@@ -57,6 +57,16 @@ export function githubHandoff(event: ToolCallEvent, cwd: string, pythonSource?: 
   }
 
   const { write } = located;
+  if (write.requiresLiteralRepository) {
+    return {
+      decision: "block",
+      category: "github",
+      action: write.action,
+      currentRepository: currentCheckoutRepository(cwd),
+      reason: "Cannot verify the repository for this GitHub API write. Use the intended literal owner/repository in the endpoint, then retry.",
+    };
+  }
+
   const commandCwd = located.cwd;
   if (commandCwd === undefined) {
     write.targetUnresolved = true;

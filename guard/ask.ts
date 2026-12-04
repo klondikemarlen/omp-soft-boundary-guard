@@ -18,6 +18,15 @@ export function confirmationForm(question: string, questionId: string): string {
 export type RepositoryMutationHandoff =
   | { decision: "allow"; action?: string; currentRepository?: string; target?: string; input?: ToolInput }
   | {
+      decision: "block";
+      action: string;
+      category: "github";
+      currentRepository?: string;
+      reason: string;
+      target?: never;
+      input?: never;
+    }
+  | {
       decision: "ask";
       action: string;
       category: BoundaryCategory;

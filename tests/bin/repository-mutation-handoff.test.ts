@@ -46,6 +46,29 @@ function runHandoff(
   return JSON.parse(stdout);
 }
 
+test("when an assignment endpoint has an unverified repository, returns a correction instead of an approval form", () => {
+  // Arrange
+  const command = [
+    'gh api -X POST repos/{owner}/{repo}/issues/49/assignees -f "assignees[]=fixture"',
+    "gh api repos/{owner}/{repo}/issues/49/assignees",
+    "git worktree add feature",
+  ].join(" && ");
+
+  // Act
+  const decision = runHandoff(command, {
+    requestCwd: checkoutDirectory,
+  });
+
+  // Assert
+  expect(decision).toEqual({
+    decision: "block",
+    category: "github",
+    action: "GitHub API write",
+    currentRepository,
+    reason: expect.stringContaining("Use the intended literal owner/repository in the endpoint"),
+  });
+});
+
 test("when the request supplies a checkout cwd, allows a push to that checkout's origin", () => {
   // Arrange
   const command = "git push origin HEAD";

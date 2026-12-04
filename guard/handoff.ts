@@ -22,7 +22,7 @@ export function repositoryMutationHandoff(event: ToolCallEvent, cwd: string): Re
 
   const release = releaseHandoff(event, cwd);
   const github = githubHandoff(event, cwd);
-  if (github.decision === "ask") {
+  if (github.decision !== "allow") {
     return github;
   }
 

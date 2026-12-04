@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.0
+
+- Outside a Git checkout, recognized GitHub writes to a known repository now request one-shot approval for that destination.
+
 ## 3.0.0
 
 - A recognized `gh api` write with an unverifiable repository placeholder now stops with instructions to name the intended repository. There is no approval form for an unknown destination. Read-only requests are unchanged.

@@ -4,6 +4,7 @@ import { pushRepositories } from "../git/push-repository.ts";
 import { gitPushWrite } from "../git/push-write.ts";
 import { pinGitHubDeviceRepository } from "../github/device-write.ts";
 import { implicitIssueRepository } from "../github/implicit-issue-repository.ts";
+import { nativePrUpdate } from "../github/native-pr-update.ts";
 import { pythonGitHubCliWrites } from "../github/python-cli-write.ts";
 import { recognizedGitHubWrite } from "../github/recognized-write.ts";
 import type { GitHubWrite } from "../github/write.ts";
@@ -18,6 +19,11 @@ type LocatedGitHubWrite = {
 };
 
 function writeFor(event: ToolCallEvent, sessionCwd: string, pythonSource?: string): LocatedGitHubWrite | undefined {
+  if (event.toolName === "github") {
+    const write = nativePrUpdate(event.input);
+    return write ? { write, cwd: sessionCwd } : undefined;
+  }
+
   if (pythonSource !== undefined || event.toolName === "write") {
     let write: GitHubWrite | undefined;
     if (pythonSource !== undefined) {
@@ -63,7 +69,9 @@ export function githubHandoff(event: ToolCallEvent, cwd: string, pythonSource?: 
       category: "github",
       action: write.action,
       currentRepository: currentCheckoutRepository(cwd),
-      reason: "Cannot verify the repository for this GitHub API write. Use the intended literal owner/repository in the endpoint, then retry.",
+      reason: event.toolName === "github"
+        ? "Cannot verify the destination of this PR update. Use a full GitHub PR URL, or a PR number with repo set to github.com/OWNER/REPO, then retry."
+        : "Cannot verify the repository for this GitHub API write. Use the intended literal owner/repository in the endpoint, then retry.",
     };
   }
 

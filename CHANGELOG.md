@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.17
+
+- A `set -e;` prefix no longer makes paths in a quoted issue comment look like destination repositories. Explicit external comments still require one-shot approval.
+
 ## 2.1.16
 
 - Approval tests answer the actual pending form and check displayed destinations, control safety and retry decisions directly. This release changes no guard policy.

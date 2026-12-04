@@ -156,6 +156,28 @@ test("when an issue comment reads quoted heredoc stdin containing Markdown, targ
   });
 });
 
+test("when set -e precedes a quoted comment and API read-back, targets the current checkout", () => {
+  // Arrange
+  const command = [
+    "set -e; gh issue comment 42 --body-file - <<'EOF'",
+    "See `debian/copyright` for the packaging license.",
+    "EOF",
+    " gh api repos/{owner}/{repo}/issues/42/comments --jq '.[-1].html_url'",
+  ].join("\n");
+
+  // Act
+  const decision = runHandoff(command, {
+    requestCwd: checkoutDirectory,
+  });
+
+  // Assert
+  expect(decision).toMatchObject({
+    decision: "allow",
+    action: "GitHub issue update",
+    target: currentRepository,
+  });
+});
+
 test("when an issue comment is followed by a read-back, ignores the read-back's external repository option", () => {
   // Arrange
   const command = [

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.0
+
+- Opt in to local monthly feature counts and inspect them with `/guard-usage` or `bun run guard-usage`. No telemetry is sent.
+
 ## 3.2.0
 
 - Native GitHub PR updates now use destination-specific consent. An unverifiable target requires a literal destination rather than an approval.

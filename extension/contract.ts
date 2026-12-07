@@ -36,4 +36,10 @@ export type ExtensionAPI = {
   on(event: "tool_call", handler: ToolCallHandler): void;
   on(event: "tool_result", handler: ToolResultHandler): void;
   sendUserMessage(content: string, options: { deliverAs: "steer" | "followUp" }): void;
+  registerCommand?(name: string, command: {
+    description: string;
+    handler: (args: string, context: {
+      ui: { notify(message: string, type?: "info" | "warning" | "error"): void };
+    }) => Promise<void>;
+  }): void;
 };

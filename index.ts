@@ -48,13 +48,19 @@ export { createOmpBoundaryClassifier } from "./boundary/omp-classifier.ts";
 export type { BoundaryGuardOptions } from "./extension/create-guard.ts";
 
 import { loadReviewedPolicy } from "./boundary/policy.ts";
+import type { ExtensionAPI } from "./extension/contract.ts";
 import { createRepositoryBoundaryGuard } from "./extension/create-guard.ts";
+import { registerUsageCommand } from "./usage/register-command.ts";
 
-const reviewedBoundaryPolicy = loadReviewedPolicy();
-
-export const repositoryBoundaryGuard = createRepositoryBoundaryGuard({
-  policy: reviewedBoundaryPolicy,
+const installGuard = createRepositoryBoundaryGuard({
+  policy: loadReviewedPolicy(),
+  measureUsage: process.env.OMP_SOFT_BOUNDARY_USAGE === "1",
   enforce: "github",
 });
+
+export function repositoryBoundaryGuard(pi: ExtensionAPI): void {
+  installGuard(pi);
+  registerUsageCommand(pi);
+}
 
 export default repositoryBoundaryGuard;

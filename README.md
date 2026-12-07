@@ -63,7 +63,14 @@ printf '%s\n' '{"event":{"toolName":"bash","input":{"command":"git push https://
 
 ## Local feature usage
 
-Start OMP with `OMP_SOFT_BOUNDARY_USAGE=1` to count guard activity on this installation. Collection is off by default. Run `/guard-usage` in OMP or `bun run guard-usage` from the installed package directory or checkout. Reporting also works with collection off.
+Start OMP with `OMP_SOFT_BOUNDARY_USAGE=1` to count guard activity on this installation. Collection is off by default. Run `/soft-boundary-guard usage` in OMP or `soft-boundary-guard usage` in a shell. Both run the same read-only CLI; reporting works with collection off.
+
+The CLI requires Bun. With a default OMP user install, its full path is `~/.omp/plugins/node_modules/.bin/soft-boundary-guard`. To use the short name outside OMP, link that executable into a directory on your shell’s `PATH`, for example:
+
+```bash
+mkdir -p ~/.local/bin
+ln -s ~/.omp/plugins/node_modules/.bin/soft-boundary-guard ~/.local/bin/soft-boundary-guard
+```
 
 Compare UTC months by feature and total observed tool calls. Each successfully resolved handoff counts once, including a blocked attempt or a retry; this is **not** a count of completed writes. Native PR updates are separate from other GitHub PR updates. File and Git mutation counters reflect handoffs identified by the guard, not every edit or Git command. Calls without a measured action fall under “other calls”.
 

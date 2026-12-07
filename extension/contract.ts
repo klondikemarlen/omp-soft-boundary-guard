@@ -38,6 +38,7 @@ export type ExtensionAPI = {
   sendUserMessage(content: string, options: { deliverAs: "steer" | "followUp" }): void;
   registerCommand?(name: string, command: {
     description: string;
+    getArgumentCompletions?: (prefix: string) => Array<{ value: string; label: string; description: string }> | null;
     handler: (args: string, context: {
       ui: { notify(message: string, type?: "info" | "warning" | "error"): void };
     }) => Promise<void>;

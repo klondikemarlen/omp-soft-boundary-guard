@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.0.0
+
+- **Breaking:** use `/soft-boundary-guard usage` instead of `/guard-usage`. The shell command is now `soft-boundary-guard usage` instead of `bun run guard-usage`. Existing counts and collection settings are unchanged.
+
 ## 3.3.0
 
 - Opt in to local monthly feature counts and inspect them with `/guard-usage` or `bun run guard-usage`. No telemetry is sent.

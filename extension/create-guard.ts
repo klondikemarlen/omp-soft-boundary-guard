@@ -10,12 +10,14 @@ import { externalConfirmationQuestionId, submittedConfirmationQuestion } from ".
 import { askHandoff, type RepositoryMutationHandoff } from "../guard/ask.ts";
 import type { BoundaryCategory } from "../guard/confirmation-question.ts";
 import { repositoryMutationHandoff } from "../guard/handoff.ts";
+import { recordUsage, USAGE_FEATURES } from "../usage/local-usage.ts";
 
 export type BoundaryGuardOptions = {
   enforce?: boolean | "github";
   policy?: ActiveBoundaryPolicy;
   classifier?: BoundaryClassifier;
   recorder?: AdvisoryRecorder;
+  measureUsage?: boolean;
 };
 
 type AllowedHandoff = Extract<RepositoryMutationHandoff, { decision: "allow" }>;
@@ -209,6 +211,13 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
       try {
         const resolvedHandoff = repositoryMutationHandoff(event, context.cwd);
         revisedInput = resolvedHandoff.input;
+        if (options.measureUsage) {
+          const action = resolvedHandoff.action;
+          const feature = event.toolName === "github" && action === "GitHub pull request update"
+            ? "native PR update"
+            : USAGE_FEATURES.find((name) => name === action) ?? "other calls";
+          recordUsage(feature);
+        }
         let checkoutRoot: string | undefined;
         if (enforceRepositoryBoundary && !shouldEnforceConfirmation(options.enforce, resolvedHandoff)) {
           const mayAffectLiveState = authorization.hasLiveState &&

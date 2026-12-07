@@ -61,6 +61,14 @@ For a recognized `git push` to a named remote, the guard reads all configured pu
 printf '%s\n' '{"event":{"toolName":"bash","input":{"command":"git push https://github.com/elsewhere/example.git HEAD"}}}' | bun run handoff
 ```
 
+## Local feature usage
+
+Start OMP with `OMP_SOFT_BOUNDARY_USAGE=1` to count guard activity on this installation. Collection is off by default. Run `/guard-usage` in OMP or `bun run guard-usage` from the installed package directory or checkout. Reporting also works with collection off.
+
+Compare UTC months by feature and total observed tool calls. Each successfully resolved handoff counts once, including a blocked attempt or a retry; this is **not** a count of completed writes. Native PR updates are separate from other GitHub PR updates. File and Git mutation counters reflect handoffs identified by the guard, not every edit or Git command. Calls without a measured action fall under “other calls”.
+
+Only the month, fixed feature name and count are stored locally under `${XDG_STATE_HOME:-~/.local/state}/omp-soft-boundary-guard/`. Nothing is sent. To stop, unset the variable and start a new OMP process. Months with no observations provide no coverage; a zero in a measured month means “not observed here”, not “safe to remove”.
+
 ## Install
 
 ```bash

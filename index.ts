@@ -54,6 +54,7 @@ import { registerUsageCommand } from "./usage/register-command.ts";
 
 const installGuard = createRepositoryBoundaryGuard({
   policy: loadReviewedPolicy(),
+  localClassifier: process.env.OMP_SOFT_BOUNDARY_CLASSIFIER === "local",
   measureUsage: process.env.OMP_SOFT_BOUNDARY_USAGE === "1",
   enforce: "github",
 });

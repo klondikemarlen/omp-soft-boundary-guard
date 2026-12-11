@@ -2,7 +2,7 @@ import type { AdvisoryRecorder } from "../boundary/advisory.ts";
 import type { BoundaryClassifier, BoundaryClassificationResult } from "../boundary/classifier.ts";
 import { createOmpBoundaryClassifier } from "../boundary/omp-classifier.ts";
 import { isActiveBoundaryPolicy, type ActiveBoundaryPolicy } from "../boundary/policy.ts";
-import type { ExtensionAPI, ToolCallResult, ToolInput } from "./contract.ts";
+import type { ExtensionAPI, HookContext, ToolCallEvent, ToolCallResult, ToolInput } from "./contract.ts";
 import { AuthorizationState } from "./authorization-state.ts";
 import { checkoutOriginRepository, currentCheckoutRoot } from "../git/current-checkout.ts";
 import { retryIdentity } from "../guard/authorization-key.ts";
@@ -10,12 +10,13 @@ import { externalConfirmationQuestionId, submittedConfirmationQuestion } from ".
 import { askHandoff, type RepositoryMutationHandoff } from "../guard/ask.ts";
 import type { BoundaryCategory } from "../guard/confirmation-question.ts";
 import { repositoryMutationHandoff } from "../guard/handoff.ts";
-import { recordUsage, USAGE_FEATURES } from "../usage/local-usage.ts";
+import { recordClassifierUsage, recordUsage, usageFeatureFor } from "../usage/local-usage.ts";
 
 export type BoundaryGuardOptions = {
   enforce?: boolean | "github";
   policy?: ActiveBoundaryPolicy;
   classifier?: BoundaryClassifier;
+  localClassifier?: boolean;
   recorder?: AdvisoryRecorder;
   measureUsage?: boolean;
 };
@@ -48,18 +49,6 @@ function policyAskHandoff(
   return askHandoff(action, target, event, cwd, policyCategory(action), handoff.currentRepository);
 }
 
-function classifierFor(
-  policy: ActiveBoundaryPolicy | undefined,
-  options: BoundaryGuardOptions,
-  context: Parameters<typeof createOmpBoundaryClassifier>[0],
-  override: BoundaryClassifier | undefined,
-): BoundaryClassifier | undefined {
-  if (override) return override;
-  if (options.classifier) return options.classifier;
-  if (!policy) return undefined;
-  return createOmpBoundaryClassifier(context);
-}
-
 function reportedCurrentRepository(handoff: RepositoryMutationHandoff): string | null | undefined {
   if (handoff.decision === "ask" && handoff.category === "local") {
     return undefined;
@@ -90,12 +79,38 @@ async function classify(
     return await classifier({
       policy,
       action: handoff.action!,
+      currentRepository: handoff.currentRepository,
       target: handoff.target,
       command: typeof input.command === "string" ? input.command : undefined,
     });
   } catch {
     return undefined;
   }
+}
+
+function applyClassification(
+  classification: BoundaryClassificationResult | undefined,
+  handoff: AllowedHandoff,
+  event: ToolCallEvent,
+  context: HookContext,
+  options: BoundaryGuardOptions,
+): AllowedHandoff | AskHandoff {
+  const result = classification ?? {
+    classification: "uncertain" as const,
+    risk: "low" as const,
+    reason: "boundary classifier unavailable",
+  };
+  const needsWarning = result.classification === "outside" || result.risk !== "low";
+  const enforcePolicy = options.enforce === true;
+  const outcome = needsWarning && context.hasUI && enforcePolicy ? "asked" : "allowed";
+  recordClassification(options.recorder, handoff, result, outcome);
+
+  if (!classification) console.warn(`Soft boundary fail-open: classifier unavailable for ${handoff.action}.`);
+  if (!needsWarning) return handoff;
+  if (enforcePolicy) return policyAskHandoff(handoff, event, context.cwd);
+
+  console.warn(warningFor(handoff));
+  return handoff;
 }
 
 function recordClassification(
@@ -200,6 +215,33 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
     const authorization = new AuthorizationState();
     const enforceRepositoryBoundary = options.enforce === true || options.enforce === "github";
     let lastObservedCwd: string | undefined;
+    let reportedDisabledClassifier = false;
+
+    async function reviewWrite(policy: ActiveBoundaryPolicy, handoff: AllowedHandoff, event: ToolCallEvent, context: HookContext) {
+      const customClassifier = context.boundaryClassifier ?? options.classifier;
+      let classifier = customClassifier;
+      if (!classifier && options.localClassifier) {
+        classifier = createOmpBoundaryClassifier(context, options.measureUsage);
+      }
+
+      if (!classifier) {
+        if (options.measureUsage) {
+          recordClassifierUsage(usageFeatureFor(handoff.action), "skipped", "none");
+        }
+        if (!reportedDisabledClassifier) {
+          console.warn("Soft boundary: reviewed policy classification is off. Enable OMP_SOFT_BOUNDARY_CLASSIFIER=local for local advisory checks. Deterministic checks remain active.");
+          reportedDisabledClassifier = true;
+        }
+        return handoff;
+      }
+
+      const classification = await classify(classifier, policy, handoff, event.input);
+      if (customClassifier && options.measureUsage) {
+        recordClassifierUsage(usageFeatureFor(handoff.action), classification ? "classified" : "unavailable", "custom");
+      }
+      return applyClassification(classification, handoff, event, context, options);
+    }
+
     pi.on("tool_result", (event) => {
       if (enforceRepositoryBoundary) {
         authorization.record(event);
@@ -215,7 +257,7 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
           const action = resolvedHandoff.action;
           const feature = event.toolName === "github" && action === "GitHub pull request update"
             ? "native PR update"
-            : USAGE_FEATURES.find((name) => name === action) ?? "other calls";
+            : usageFeatureFor(action);
           recordUsage(feature);
         }
         let checkoutRoot: string | undefined;
@@ -246,37 +288,15 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
 
         const configuredPolicy = context.boundaryPolicy ?? options.policy;
         const activePolicy = isActiveBoundaryPolicy(configuredPolicy) ? configuredPolicy : undefined;
-        const classifier = classifierFor(activePolicy, options, context, context.boundaryClassifier);
         let handoff = resolvedHandoff;
 
         if (
           handoff.decision === "allow" &&
           handoff.action !== undefined &&
           handoff.action !== "release/deploy" &&
-          activePolicy &&
-          classifier
+          activePolicy
         ) {
-          const classification = await classify(classifier, activePolicy, handoff, event.input);
-          const result = classification ?? {
-            classification: "uncertain" as const,
-            risk: "low" as const,
-            reason: "boundary classifier unavailable",
-          };
-          const needsWarning = classification !== undefined &&
-            (classification.classification === "outside" || classification.risk !== "low");
-          const enforcePolicy = options.enforce === true;
-          const outcome = needsWarning && context.hasUI && enforcePolicy ? "asked" : "allowed";
-          recordClassification(options.recorder, handoff, result, outcome);
-          if (classification === undefined) {
-            console.warn(`Soft boundary fail-open: classifier unavailable for ${handoff.action}.`);
-          }
-
-          if (needsWarning && enforcePolicy) {
-            handoff = policyAskHandoff(handoff, event, context.cwd);
-          }
-          if (needsWarning && !enforcePolicy) {
-            console.warn(warningFor(handoff));
-          }
+          handoff = await reviewWrite(activePolicy, handoff, event, context);
         }
 
         if (handoff.decision === "allow") {

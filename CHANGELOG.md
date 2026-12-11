@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.0.0
+
+- **Breaking:** reviewed policies no longer send writes to OMP’s `@smol` model. Set `OMP_SOFT_BOUNDARY_CLASSIFIER=local` to opt into advisory classification with a local Ollama `qwen3:1.7b`. Deterministic blocks and confirmations are unchanged.
+- The local `usage` report now distinguishes skipped, unavailable and classified operations and shows the token counts the classifier reported.
+
 ## 4.0.0
 
 - **Breaking:** use `/soft-boundary-guard usage` instead of `/guard-usage`. The shell command is now `soft-boundary-guard usage` instead of `bun run guard-usage`. Existing counts and collection settings are unchanged.

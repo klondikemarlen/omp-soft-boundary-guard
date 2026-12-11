@@ -145,6 +145,51 @@ test.each([
   },
 );
 
+test("when a reviewed policy runs with default options, does not resolve the host's remote model", async () => {
+  // Arrange
+  const repository = checkout();
+  const instance = guard({ policy });
+  const resolve = mock(() => ({ id: "remote-model", provider: "remote-provider" }));
+
+  try {
+    // Act
+    await instance.handler(event, { ...context(repository), models: { resolve } });
+
+    // Assert
+    expect(resolve).not.toHaveBeenCalled();
+  } finally {
+    rmSync(repository, { recursive: true, force: true });
+  }
+});
+
+test("when classifier accounting cannot open its database, strict policy still requests confirmation", async () => {
+  // Arrange
+  const repository = checkout();
+  const instance = guard({
+    policy,
+    measureUsage: true,
+    classifier: async () => ({ classification: "outside", risk: "high", reason: "out of policy" }),
+  });
+  const previousUsage = process.env.OMP_SOFT_BOUNDARY_USAGE;
+  const previousStateHome = process.env.XDG_STATE_HOME;
+  process.env.OMP_SOFT_BOUNDARY_USAGE = "1";
+  process.env.XDG_STATE_HOME = import.meta.path;
+
+  try {
+    // Act
+    const decision = await instance.handler(event, context(repository));
+
+    // Assert
+    expect(decision).toMatchObject({ block: true, reason: expect.stringContaining("confirmation") });
+  } finally {
+    if (previousUsage === undefined) delete process.env.OMP_SOFT_BOUNDARY_USAGE;
+    else process.env.OMP_SOFT_BOUNDARY_USAGE = previousUsage;
+    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previousStateHome;
+    rmSync(repository, { recursive: true, force: true });
+  }
+});
+
 test("when the classifier cannot produce a result, lets the write proceed", async () => {
   // Arrange
   const repository = checkout();

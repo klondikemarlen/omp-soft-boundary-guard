@@ -162,39 +162,39 @@ test("when Bun sessions record concurrently, the report aggregates their calls a
   const report = usageReport();
 
   // Assert
-  expect(report).toMatch(/^Total calls: 4 \(4 recognized\)$/m);
-  expect(report).toContain(
-    "file edit | ollama/qwen3:1.7b | classified | attempts: 4\n" +
-    "    Tokens — input: 28, output: unknown, cache read: 0 (partial: 2/4 reported), cache write: unknown",
+  const observedCounts = report.split("\n").filter((line) =>
+    line.startsWith("Total calls:") || line.includes("| attempts:") || line.startsWith("    Tokens")
   );
+  expect(observedCounts).toEqual([
+    "Total calls: 4 (4 recognized)",
+    "  file edit | ollama/qwen3:1.7b | classified | attempts: 4",
+    "    Tokens — input: 28, output: unknown, cache read: 0 (partial: 2/4 reported), cache write: unknown",
+  ]);
 });
 
-test("when an existing database has only feature counts, reporting preserves its totals without migrating it", () => {
+test("when an existing database has only feature counts, the report retains its feature totals", () => {
   // Arrange
-  mkdirSync(storageDirectory, { mode: 0o700 });
-  writeFileSync(databasePath, "", { mode: 0o600 });
-  const database = new Database(databasePath);
-  try {
-    database.run(`
-      CREATE TABLE usage_counts (
-        month TEXT NOT NULL,
-        feature TEXT NOT NULL,
-        count INTEGER NOT NULL CHECK (count > 0),
-        PRIMARY KEY (month, feature)
-      ) STRICT, WITHOUT ROWID
-    `);
-    database.run("INSERT INTO usage_counts VALUES ('2030-01', 'git push', 7)");
-  } finally {
-    database.close();
-  }
-  const originalContents = readFileSync(databasePath);
+  writeLegacyUsageDatabase();
 
   // Act
   const report = usageReport();
 
   // Assert
-  expect(report).toMatch(/^Total calls: 7 \(7 recognized\)$/m);
-  expect(report).not.toContain("Classifier usage");
+  const sections = report.split("\n").filter((line) =>
+    line.startsWith("Total calls:") || line.startsWith("Classifier usage")
+  );
+  expect(sections).toEqual(["Total calls: 7 (7 recognized)"]);
+});
+
+test("when a report reads a legacy database, it does not migrate the stored data", () => {
+  // Arrange
+  writeLegacyUsageDatabase();
+  const originalContents = readFileSync(databasePath);
+
+  // Act
+  usageReport();
+
+  // Assert
   expect(readFileSync(databasePath)).toEqual(originalContents);
 });
 
@@ -269,10 +269,10 @@ test("when caller data is passed as classifier accounting dimensions or tokens, 
 
   // Assert
   const contents = readFileSync(databasePath);
-  expect(contents.includes(privatePath)).toBe(false);
-  expect(contents.includes(privateReply)).toBe(false);
-  expect(contents.includes(privateCredential)).toBe(false);
-  expect(contents.includes(privatePrompt)).toBe(false);
+  const leakedValues = [privatePath, privateReply, privateCredential, privatePrompt].filter((value) =>
+    contents.includes(value)
+  );
+  expect(leakedValues).toEqual([]);
 });
 
 test("when an attempt reports invalid token counts, the report leaves those counts unknown", () => {
@@ -320,3 +320,22 @@ test("when storage cannot be opened, recording leaves the existing file untouche
   // Assert
   expect(readFileSync(storageDirectory, "utf8")).toBe("do not replace");
 });
+
+function writeLegacyUsageDatabase(): void {
+  mkdirSync(storageDirectory, { mode: 0o700 });
+  writeFileSync(databasePath, "", { mode: 0o600 });
+  const database = new Database(databasePath);
+  try {
+    database.run(`
+      CREATE TABLE usage_counts (
+        month TEXT NOT NULL,
+        feature TEXT NOT NULL,
+        count INTEGER NOT NULL CHECK (count > 0),
+        PRIMARY KEY (month, feature)
+      ) STRICT, WITHOUT ROWID
+    `);
+    database.run("INSERT INTO usage_counts VALUES ('2030-01', 'git push', 7)");
+  } finally {
+    database.close();
+  }
+}

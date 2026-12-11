@@ -1,11 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
-import { recordUsage, usageReport, type UsageFeature } from "../../usage/local-usage.ts";
+import { recordClassifierUsage, recordUsage, usageReport, type UsageFeature } from "../../usage/local-usage.ts";
 
 const originalStateHome = process.env.XDG_STATE_HOME;
 const originalOptIn = process.env.OMP_SOFT_BOUNDARY_USAGE;
@@ -36,6 +37,7 @@ test("when the opt-in value is not exactly 1, recording leaves local storage unt
 
   // Act
   recordUsage("git push");
+  recordClassifierUsage("git push", "classified", "ollama/qwen3:1.7b");
 
   // Assert
   expect(readdirSync(stateHome)).toEqual([]);
@@ -134,24 +136,163 @@ test("when one session crosses a UTC month boundary, the report separates measur
   ]);
 });
 
-test("when multiple Bun sessions record in the same state directory, the report includes all their calls", () => {
+test("when Bun sessions record concurrently, the report aggregates their calls and classifier attempts", async () => {
   // Arrange
-  process.env.OMP_SOFT_BOUNDARY_USAGE = "1";
+  const run = promisify(execFile);
   const moduleUrl = import.meta.resolve("../../usage/local-usage.ts");
   const source = `
-    import { recordUsage } from ${JSON.stringify(moduleUrl)};
+    import { recordClassifierUsage, recordUsage } from ${JSON.stringify(moduleUrl)};
+    Date.prototype.toISOString = () => "2030-01-15T00:00:00.000Z";
     recordUsage("file edit");
     recordUsage("file edit");
+    recordClassifierUsage("file edit", "classified", "ollama/qwen3:1.7b", { input: 11, cacheRead: 0 });
+    recordClassifierUsage("file edit", "classified", "ollama/qwen3:1.7b", { input: 3 });
   `;
-  const env = { ...process.env, XDG_STATE_HOME: stateHome, OMP_SOFT_BOUNDARY_USAGE: "1" };
+  const env = {
+    ...process.env,
+    XDG_STATE_HOME: stateHome,
+    OMP_SOFT_BOUNDARY_USAGE: "1",
+  };
 
   // Act
-  execFileSync(process.execPath, ["-e", source], { env });
-  execFileSync(process.execPath, ["-e", source], { env });
+  await Promise.all([
+    run(process.execPath, ["-e", source], { env }),
+    run(process.execPath, ["-e", source], { env }),
+  ]);
   const report = usageReport();
 
   // Assert
   expect(report).toMatch(/^Total calls: 4 \(4 recognized\)$/m);
+  expect(report).toContain(
+    "file edit | ollama/qwen3:1.7b | classified | attempts: 4\n" +
+    "    Tokens — input: 28, output: unknown, cache read: 0 (partial: 2/4 reported), cache write: unknown",
+  );
+});
+
+test("when an existing database has only feature counts, reporting preserves its totals without migrating it", () => {
+  // Arrange
+  mkdirSync(storageDirectory, { mode: 0o700 });
+  writeFileSync(databasePath, "", { mode: 0o600 });
+  const database = new Database(databasePath);
+  try {
+    database.run(`
+      CREATE TABLE usage_counts (
+        month TEXT NOT NULL,
+        feature TEXT NOT NULL,
+        count INTEGER NOT NULL CHECK (count > 0),
+        PRIMARY KEY (month, feature)
+      ) STRICT, WITHOUT ROWID
+    `);
+    database.run("INSERT INTO usage_counts VALUES ('2030-01', 'git push', 7)");
+  } finally {
+    database.close();
+  }
+  const originalContents = readFileSync(databasePath);
+
+  // Act
+  const report = usageReport();
+
+  // Assert
+  expect(report).toMatch(/^Total calls: 7 \(7 recognized\)$/m);
+  expect(report).not.toContain("Classifier usage");
+  expect(readFileSync(databasePath)).toEqual(originalContents);
+});
+
+test("when only classifier observations exist and collection is off, the report distinguishes attempts, skips, and token coverage", () => {
+  // Arrange
+  process.env.OMP_SOFT_BOUNDARY_USAGE = "1";
+  setSystemTime(new Date("2030-01-15T00:00:00Z"));
+  recordClassifierUsage("git push", "classified", "ollama/qwen3:1.7b", {
+    input: 10,
+    output: 0,
+    cacheWrite: 5,
+  });
+  recordClassifierUsage("git push", "classified", "ollama/qwen3:1.7b", {
+    output: 0,
+    cacheWrite: 2,
+  });
+  recordClassifierUsage("git push", "skipped", "none", {
+    input: 500,
+  });
+  recordClassifierUsage("git push", "classified", "custom");
+  recordClassifierUsage("git push", "unavailable", "ollama/qwen3:1.7b", {
+    input: 8,
+  });
+  setSystemTime(new Date("2030-02-01T00:00:00Z"));
+  recordClassifierUsage("file edit", "classified", "ollama/qwen3:1.7b", {
+    input: 12,
+    output: 1,
+    cacheRead: 2,
+    cacheWrite: 3,
+  });
+  delete process.env.OMP_SOFT_BOUNDARY_USAGE;
+
+  // Act
+  const report = usageReport();
+
+  // Assert
+  expect(report.split("\n")).toEqual([
+    "Classifier usage (UTC months)",
+    "",
+    "2030-01 (UTC)",
+    "  git push | custom | classified | attempts: 1",
+    "    Tokens — input: unknown, output: unknown, cache read: unknown, cache write: unknown",
+    "  git push | none | skipped: 1 (no attempts)",
+    "  git push | ollama/qwen3:1.7b | classified | attempts: 2",
+    "    Tokens — input: 10 (partial: 1/2 reported), output: 0, cache read: unknown, cache write: 7",
+    "  git push | ollama/qwen3:1.7b | unavailable | attempts: 1",
+    "    Tokens — input: 8, output: unknown, cache read: unknown, cache write: unknown",
+    "",
+    "2030-02 (UTC)",
+    "  file edit | ollama/qwen3:1.7b | classified | attempts: 1",
+    "    Tokens — input: 12, output: 1, cache read: 2, cache write: 3",
+  ]);
+});
+
+test("when caller data is passed as classifier accounting dimensions or tokens, it is not written to disk", () => {
+  // Arrange
+  process.env.OMP_SOFT_BOUNDARY_USAGE = "1";
+  type ClassifierOutcome = Parameters<typeof recordClassifierUsage>[1];
+  type ClassifierSource = Parameters<typeof recordClassifierUsage>[2];
+  const privatePath = "/private/repo/file.ts";
+  const privateReply = "private reply";
+  const privateCredential = "unapproved credential";
+  const privatePrompt = "private prompt";
+
+  // Act
+  recordClassifierUsage(privatePath as UsageFeature, "classified", "custom");
+  recordClassifierUsage("file edit", privateReply as ClassifierOutcome, "custom");
+  recordClassifierUsage("file edit", "classified", privateCredential as ClassifierSource);
+  recordClassifierUsage("file edit", "classified", "custom", {
+    input: privatePrompt as unknown as number,
+  });
+
+  // Assert
+  const contents = readFileSync(databasePath);
+  expect(contents.includes(privatePath)).toBe(false);
+  expect(contents.includes(privateReply)).toBe(false);
+  expect(contents.includes(privateCredential)).toBe(false);
+  expect(contents.includes(privatePrompt)).toBe(false);
+});
+
+test("when an attempt reports invalid token counts, the report leaves those counts unknown", () => {
+  // Arrange
+  process.env.OMP_SOFT_BOUNDARY_USAGE = "1";
+  recordClassifierUsage("file edit", "classified", "custom", {
+    input: 1.5,
+    output: Infinity,
+    cacheRead: -5,
+    cacheWrite: 0,
+  });
+
+  // Act
+  const report = usageReport();
+
+  // Assert
+  expect(report).toContain(
+    "file edit | custom | classified | attempts: 1\n" +
+    "    Tokens — input: unknown, output: unknown, cache read: unknown, cache write: 0",
+  );
 });
 
 test("when the database is corrupt, the report distinguishes failure from no observations", () => {
@@ -174,6 +315,7 @@ test("when storage cannot be opened, recording leaves the existing file untouche
 
   // Act
   recordUsage("git push");
+  recordClassifierUsage("git push", "classified", "ollama/qwen3:1.7b");
 
   // Assert
   expect(readFileSync(storageDirectory, "utf8")).toBe("do not replace");

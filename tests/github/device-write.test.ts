@@ -41,5 +41,6 @@ test("when an issue title is empty, device writes preserve its empty description
     target: "owner/repository",
     targetUnresolved: false,
     description: "Issue title: ",
+    title: "",
   });
 });

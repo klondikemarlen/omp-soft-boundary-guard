@@ -1,6 +1,6 @@
 {
   "name": "omp-soft-boundary-guard",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "description": "OMP soft boundary guard with one-shot approval for recognized external GitHub writes and advisory warnings for other mutations.",
   "type": "module",
   "bin": {
@@ -19,7 +19,8 @@
     "url": "git+https://github.com/klondikemarlen/omp-soft-boundary-guard.git"
   },
   "omp": {
-    "extensions": ["./index.ts"]
+    "extensions": ["./index.ts"],
+    "skills": ["./skills"]
   },
   "dependencies": {
     "@lezer/common": "^1.5.3",

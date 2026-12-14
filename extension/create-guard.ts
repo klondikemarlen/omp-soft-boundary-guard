@@ -109,7 +109,11 @@ function applyClassification(
   if (!needsWarning) return handoff;
   if (enforcePolicy) return policyAskHandoff(handoff, event, context.cwd);
 
-  console.warn(warningFor(handoff));
+  if (handoff.rule === "exclude") {
+    console.warn(`Soft boundary warning: reviewed policy excludes ${handoff.action} targeting ${handoff.target}. The operation will proceed.`);
+  } else {
+    console.warn(warningFor(handoff));
+  }
   return handoff;
 }
 
@@ -218,6 +222,17 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
     let reportedDisabledClassifier = false;
 
     async function reviewWrite(policy: ActiveBoundaryPolicy, handoff: AllowedHandoff, event: ToolCallEvent, context: HookContext) {
+      if (handoff.rule) {
+        if (options.measureUsage) {
+          recordClassifierUsage(usageFeatureFor(handoff.action), "skipped", "none");
+        }
+
+        const result: BoundaryClassificationResult = handoff.rule === "exclude"
+          ? { classification: "outside", risk: "high", reason: "reviewed exclusion" }
+          : { classification: "inside", risk: "low", reason: "reviewed permission" };
+        return applyClassification(result, handoff, event, context, options);
+      }
+
       const customClassifier = context.boundaryClassifier ?? options.classifier;
       let classifier = customClassifier;
       if (!classifier && options.localClassifier) {
@@ -251,7 +266,9 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
     pi.on("tool_call", async (event, context): Promise<ToolCallResult> => {
       let revisedInput: ToolInput | undefined;
       try {
-        const resolvedHandoff = repositoryMutationHandoff(event, context.cwd);
+        const configuredPolicy = context.boundaryPolicy ?? options.policy;
+        const activePolicy = isActiveBoundaryPolicy(configuredPolicy) ? configuredPolicy : undefined;
+        const resolvedHandoff = repositoryMutationHandoff(event, context.cwd, activePolicy?.rules);
         revisedInput = resolvedHandoff.input;
         if (options.measureUsage) {
           const action = resolvedHandoff.action;
@@ -286,8 +303,6 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
           return undefined;
         }
 
-        const configuredPolicy = context.boundaryPolicy ?? options.policy;
-        const activePolicy = isActiveBoundaryPolicy(configuredPolicy) ? configuredPolicy : undefined;
         let handoff = resolvedHandoff;
 
         if (

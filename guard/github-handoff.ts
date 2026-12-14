@@ -1,3 +1,5 @@
+import type { BoundaryRule } from "../boundary/policy.ts";
+import { repositoryRule } from "../boundary/rules.ts";
 import type { ToolCallEvent } from "../extension/contract.ts";
 import { checkoutOriginRepository, currentCheckoutRepository, resolveCheckoutRoot } from "../git/current-checkout.ts";
 import { pushRepositories } from "../git/push-repository.ts";
@@ -56,7 +58,12 @@ function writeFor(event: ToolCallEvent, sessionCwd: string, pythonSource?: strin
   return locatedWrite;
 }
 
-export function githubHandoff(event: ToolCallEvent, cwd: string, pythonSource?: string): RepositoryMutationHandoff {
+export function githubHandoff(
+  event: ToolCallEvent,
+  cwd: string,
+  pythonSource?: string,
+  rules?: readonly BoundaryRule[],
+): RepositoryMutationHandoff {
   const located = writeFor(event, cwd, pythonSource);
   if (!located) {
     return { decision: "allow" };
@@ -110,7 +117,11 @@ export function githubHandoff(event: ToolCallEvent, cwd: string, pythonSource?: 
   const revisedInput = write.target ? pinGitHubDeviceRepository(event.input, write.target) : undefined;
   const decision = guardDecision(write, checkoutRoot === null ? null : currentRepository);
   if (decision.allow) {
-    return { decision: "allow", action: write.action, currentRepository, target: write.target, input: revisedInput };
+    const allowed = { decision: "allow" as const, action: write.action, currentRepository, target: write.target, input: revisedInput };
+    if (!rules?.length || write.targetUnresolved || !currentRepository || write.target !== currentRepository) return allowed;
+
+    const rule = repositoryRule(rules, write);
+    return rule ? { ...allowed, rule } : allowed;
   }
 
   const handoff = askHandoff(

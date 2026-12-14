@@ -16,7 +16,7 @@ export function confirmationForm(question: string, questionId: string): string {
 }
 
 export type RepositoryMutationHandoff =
-  | { decision: "allow"; action?: string; currentRepository?: string; target?: string; input?: ToolInput }
+  | { decision: "allow"; action?: string; currentRepository?: string; target?: string; input?: ToolInput; rule?: "include" | "exclude" }
   | {
       decision: "block";
       action: string;

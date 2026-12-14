@@ -6,4 +6,6 @@ export type GitHubWrite = {
   gitOptions?: string[];
   remote?: string;
   description?: string;
+  title?: string;
+  body?: string;
 };

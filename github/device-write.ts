@@ -46,6 +46,8 @@ export function githubDeviceWrite(input: ToolInput): GitHubWrite | undefined {
       target,
       targetUnresolved,
       description,
+      title,
+      body: typeof request.body === "string" ? request.body : undefined,
     };
   } catch {
     return undefined;

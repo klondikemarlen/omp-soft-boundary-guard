@@ -36,6 +36,8 @@ export function githubTarget(words: (string | undefined)[], index: number, title
   let targetUnresolved = false;
   let description: string | undefined;
   let bodyDescription: string | undefined;
+  let subject: string | undefined;
+  let body: string | undefined;
   let explicitTarget = false;
   let skipNext = false;
   let opaquePayload = false;
@@ -76,16 +78,19 @@ export function githubTarget(words: (string | undefined)[], index: number, title
     }
     if (word === "--title" || word === "-t") {
       const value = words[index + 1];
+      subject = value;
       if (title && typeof value === "string" && !value.startsWith("-")) description = `${title}: ${value}`;
       skipNext = true;
       continue;
     }
     if (typeof word === "string" && (word.startsWith("--title=") || word.startsWith("-t="))) {
-      if (title) description = `${title}: ${word.slice(word.indexOf("=") + 1)}`;
+      subject = word.slice(word.indexOf("=") + 1);
+      if (title) description = `${title}: ${subject}`;
       continue;
     }
     if (word === "--body" || word === "-b") {
       const value = words[index + 1];
+      body = value;
       if (title && typeof value === "string" && !value.startsWith("-")) {
         bodyDescription = `Body: ${value.length > 400 ? `${value.slice(0, 400)}…` : value}`;
       }
@@ -93,10 +98,8 @@ export function githubTarget(words: (string | undefined)[], index: number, title
       continue;
     }
     if (typeof word === "string" && (word.startsWith("--body=") || word.startsWith("-b="))) {
-      if (title) {
-        const value = word.slice(word.indexOf("=") + 1);
-        bodyDescription = `Body: ${value.length > 400 ? `${value.slice(0, 400)}…` : value}`;
-      }
+      body = word.slice(word.indexOf("=") + 1);
+      if (title) bodyDescription = `Body: ${body.length > 400 ? `${body.slice(0, 400)}…` : body}`;
       continue;
     }
     if (typeof word !== "string") continue;
@@ -120,5 +123,5 @@ export function githubTarget(words: (string | undefined)[], index: number, title
     }
   }
   if (bodyDescription) description = [description, bodyDescription].filter((detail): detail is string => Boolean(detail)).join("\n");
-  return { target, targetUnresolved, description };
+  return { target, targetUnresolved, description, title: subject, body };
 }

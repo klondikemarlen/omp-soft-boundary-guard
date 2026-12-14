@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.1.0
+
+- Reviewed repository, operation, topic and file rules can resolve writes without a model call. Use `/skill:soft-boundary-guard-policy` to draft and inspect a policy. Existing prose-only policies keep their review tokens.
+- The guard recognizes OMP’s `@@:open` edit paths as well as structured moves.
+
 ## 5.0.0
 
 - **Breaking:** reviewed policies no longer send writes to OMP’s `@smol` model. Set `OMP_SOFT_BOUNDARY_CLASSIFIER=local` to opt into advisory classification with a local Ollama `qwen3:1.7b`. Deterministic blocks and confirmations are unchanged.

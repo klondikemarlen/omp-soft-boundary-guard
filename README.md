@@ -74,7 +74,7 @@ ln -s ~/.omp/plugins/node_modules/.bin/soft-boundary-guard ~/.local/bin/soft-bou
 
 Compare UTC months by feature and total observed tool calls. Each successfully resolved handoff counts once, including a blocked attempt or a retry; this is **not** a count of completed writes. Native PR updates are separate from other GitHub PR updates. File and Git mutation counters reflect handoffs identified by the guard, not every edit or Git command. Calls without a measured action fall under “other calls”.
 
-The classifier section covers reviewed-policy writes that would otherwise be eligible for inference. `skipped` means no classifier was selected; `unavailable` means no usable classification came back. A retry that invokes the classifier is another attempt, even if the first attempt produced no warning. Token counts are provider-reported, not estimates: an unreported field is unknown, not zero. An explicitly injected programmatic classifier is labeled `custom`; it does not expose provider usage or internal retries.
+The classifier section covers reviewed-policy decisions. `skipped` means a rule settled the write or no classifier was selected; neither uses model tokens. `unavailable` means no usable classification came back. A retry that invokes the classifier is another attempt, even if the first attempt produced no warning. Token counts are provider-reported, not estimates: an unreported field is unknown, not zero. An explicitly injected programmatic classifier is labeled `custom`; it does not expose provider usage or internal retries.
 
 Only monthly counters, fixed operation and classifier identifiers, outcomes and numeric usage are stored under `${XDG_STATE_HOME:-~/.local/state}/omp-soft-boundary-guard/`. No prompts, replies, paths or credentials are stored. Reading the report never calls a model. To stop collection, unset `OMP_SOFT_BOUNDARY_USAGE` and start a new OMP process. Months with no observations provide no coverage.
 
@@ -96,19 +96,46 @@ Exact approval binds the submitted tool input, including the Bash command with i
 
 Release, deploy, publish, and promote commands—including repository wrappers, package scripts, nested shell commands, and GitHub release writes—are soft-boundary checks. Release targets come from the recognized release segment's execution checkout unless an explicit target is supplied. A release targeting the current checkout's resolved `klondikemarlen/*` GitHub origin is inside the built-in boundary and remains silently allowed, including under an active reviewed policy. Other resolved targets log a concise soft warning and proceed. Release classification never exempts another recognized external mutation in the same compound command. Programmatic strict mode reports the full command and requests the exact Ask when UI is available; without UI, the underlying operation proceeds.
 
+### Reviewed rules
+
+Use `/skill:soft-boundary-guard-policy` to draft or review a policy in OMP. The [decision flow](/docs/designs/reviewed-policy.md) shows when a write reaches the model.
+
 An optional reviewed soft-boundary policy can be activated with `OMP_SOFT_BOUNDARY_POLICY` containing JSON `{ "name": "...", "positive": "...", "negative": "..." }` and `OMP_SOFT_BOUNDARY_POLICY_REVIEWED` set to the compiled policy fingerprint. Inspect the compiled output before copying its `sourceFingerprint`; an edited source or mismatched fingerprint stays inactive.
 
-**Upgrading from 4.x:** a reviewed policy alone no longer calls `@smol`. By default the plugin uses deterministic checks only. To enable additional advisory warnings, run a trusted local Ollama server with `qwen3:1.7b` installed and start OMP with `OMP_SOFT_BOUNDARY_CLASSIFIER=local`. This sends the eligible write and reviewed policy to that service on `127.0.0.1:11434`. The guard neither downloads a model nor falls back to another endpoint. High-risk or likely outside classifications warn; model failures warn and allow the operation. Built-in blocks and confirmations run before classification, including when the local service is unavailable.
+Add optional `rules` to decide clear cases without inference. For example, warn on any mention of payroll in an issue or PR, allow pushes to one repository without a model call, and flag edits to one file:
+
+```json
+{
+  "name": "Manual maintenance",
+  "positive": "Documentation and test fixtures",
+  "negative": "Payroll issues and live production changes",
+  "rules": [
+    { "kind": "exclude", "field": "topic", "pattern": "payroll" },
+    { "kind": "include", "action": "git push", "pattern": "example/manual" },
+    { "kind": "exclude", "field": "path", "pattern": "config/live.json" }
+  ]
+}
+```
+
+Built-in checks win. On a resolved same-repository write, an `exclude` warns and an `include` proceeds silently. Exclusions win in either order. Both skip the model, even if the prose says something different. Only include an entire operation if that is intentional. Rules are literal, not globs or regular expressions. Use at most 128 rules with patterns of 1–512 characters.
+
+- `target` (default): exact `owner/repo`, case-insensitive. Optional `action`: `git push`, `GitHub API write`, `GitHub issue creation`, `GitHub issue update`, `GitHub pull request creation` or `GitHub pull request update`.
+- `topic`: exclude only. Match one whole word (letters, numbers and underscores, case-insensitive) in recognized inline issue or PR titles and bodies, not labels, file contents or arbitrary shell text. Use the issue or PR actions above to narrow it. “Not payroll” still matches. Leave intent-sensitive distinctions to prose.
+- `path`: exact canonical path relative to the active Git root, case-sensitive, for `file write` or `file edit`. One excluded endpoint is enough; a permission must cover every endpoint. The guard never sends unmatched local file edits or file contents to a classifier.
+
+Omitting `action` applies the rule to every supported action for its field across the profile. Changing a rule requires fresh review. Existing prose-only policies keep their fingerprints.
+
+**Upgrading from 4.x:** a reviewed policy alone no longer calls `@smol`. By default the plugin uses deterministic checks only. To enable additional advisory warnings, run a trusted local Ollama server with `qwen3:1.7b` installed and start OMP with `OMP_SOFT_BOUNDARY_CLASSIFIER=local`. This sends unmatched eligible writes and policy prose, not the structured rules, to that service on `127.0.0.1:11434`. The guard neither downloads a model nor falls back to another endpoint. High-risk or likely outside classifications warn; model failures warn and allow the operation. Built-in blocks and confirmations run before classification, including when the local service is unavailable.
 
 The local classifier has four seconds to reply, including model loading. A cold or busy service may time out. Treat its warnings as advisory: try representative allowed and excluded writes for your own policy before relying on them.
 
 Policy fingerprints use SHA-256 over the normalized full source. Upgrading from `2.1.0` or earlier intentionally invalidates legacy environment review tokens. Inspect and re-review the compiled policy, then set its newly reported `sourceFingerprint`; there is no legacy-token fallback.
 
-From the plugin checkout or its installed package directory (for example `~/.omp/plugins/node_modules/omp-soft-boundary-guard`), compute the reviewed fingerprint after inspecting the compiled policy:
+From the plugin checkout or its installed package directory (for example `~/.omp/plugins/node_modules/omp-soft-boundary-guard`), inspect the compiled policy. Only after review, copy the displayed `sourceFingerprint` to `OMP_SOFT_BOUNDARY_POLICY_REVIEWED` and start a fresh session. Do not calculate approval automatically on startup:
 
 ```bash
 export OMP_SOFT_BOUNDARY_POLICY='{"name":"Customer repository work","positive":"active checkout, source, tests, docs","negative":"other checkouts, production targets, credentials, secrets"}'
-export OMP_SOFT_BOUNDARY_POLICY_REVIEWED="$(bun -e 'const { compileBoundaryPolicy } = await import("./index.ts"); console.log(compileBoundaryPolicy(JSON.parse(process.env.OMP_SOFT_BOUNDARY_POLICY)).sourceFingerprint)')"
+bun -e 'import { compileBoundaryPolicy } from "./index.ts"; console.log(JSON.stringify(compileBoundaryPolicy(JSON.parse(process.env.OMP_SOFT_BOUNDARY_POLICY)), null, 2))'
 ```
 
 For development:
@@ -120,6 +147,8 @@ omp --extension .
 The package root declares `index.ts` under `omp.extensions` for packaged installation.
 
 ## Development
+
+See the [project knowledge base](/docs/README.md) for design decisions and diagrams. Save future design diagrams there with the change they explain.
 
 ```bash
 bun run lint

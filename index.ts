@@ -29,6 +29,7 @@ export {
   type BoundaryBehavior,
   type BoundaryPolicySource,
   type BoundaryRule,
+  type BoundaryRuleSource,
   type CompiledBoundaryPolicy,
   type PolicyState,
 } from "./boundary/policy.ts";

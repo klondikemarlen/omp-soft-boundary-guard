@@ -22,6 +22,7 @@ export type LocalMutation = {
   action: string;
   boundary: string;
   targets: string[];
+  internal?: true;
 };
 
 function canonicalTarget(path: string, cwd: string): string | undefined {
@@ -126,6 +127,27 @@ function containingBoundary(path: string): string | undefined {
 
 function editPaths(input: Record<string, unknown>): string[] | undefined {
   if (typeof input.input !== "string") return undefined;
+
+  if (/^(?:@@:begin\r?\n)?@@:open[ \t]/.test(input.input)) {
+    const paths: string[] = [];
+    for (const header of input.input.matchAll(/^@@:open[ \t]+([^\r\n]+)$/gm)) {
+      const path = header[1].trim();
+      if (!path.startsWith('"')) {
+        paths.push(path);
+        continue;
+      }
+
+      try {
+        const decoded: unknown = JSON.parse(path);
+        if (typeof decoded !== "string" || !decoded) return undefined;
+
+        paths.push(decoded);
+      } catch {
+        return undefined;
+      }
+    }
+    return paths;
+  }
 
   const sections = [...input.input.matchAll(/^\[([^#\r\n]+)#[0-9A-F]{4}\]\r?$/gm)];
   if (!sections.length) return undefined;
@@ -344,7 +366,7 @@ function gitLocalMutation(event: ToolCallEvent, sessionCwd: string): LocalMutati
   return undefined;
 }
 
-function localPathMutation(event: ToolCallEvent, sessionCwd: string): LocalMutation | undefined {
+function localPathMutation(event: ToolCallEvent, sessionCwd: string, includeInternal: boolean): LocalMutation | undefined {
   const mutation = mutationPaths(event);
   if (!mutation) return undefined;
 
@@ -370,7 +392,10 @@ function localPathMutation(event: ToolCallEvent, sessionCwd: string): LocalMutat
     ),
   ];
 
-  return externalTargets.length ? { action: mutation.action, boundary, targets: externalTargets } : undefined;
+  if (externalTargets.length) return { action: mutation.action, boundary, targets: externalTargets };
+  if (includeInternal) return { action: mutation.action, boundary, targets, internal: true };
+
+  return undefined;
 }
 
 function mutationPaths(event: ToolCallEvent): { action: string; paths: string[] } | undefined {
@@ -394,6 +419,6 @@ function mutationPaths(event: ToolCallEvent): { action: string; paths: string[] 
   return localPaths.length ? { action: "file edit", paths: localPaths } : undefined;
 }
 
-export function localMutation(event: ToolCallEvent, sessionCwd: string): LocalMutation | undefined {
-  return gitLocalMutation(event, sessionCwd) ?? localPathMutation(event, sessionCwd);
+export function localMutation(event: ToolCallEvent, sessionCwd: string, includeInternal = false): LocalMutation | undefined {
+  return gitLocalMutation(event, sessionCwd) ?? localPathMutation(event, sessionCwd, includeInternal);
 }

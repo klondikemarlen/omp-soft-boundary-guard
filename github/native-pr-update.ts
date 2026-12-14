@@ -9,7 +9,13 @@ export function nativePrUpdate(input: ToolInput): GitHubWrite | undefined {
   if (!target) return { action, requiresLiteralRepository: true };
 
   const description = describePrUpdate(input);
-  return { action, target, description };
+  return {
+    action,
+    target,
+    description,
+    title: typeof input.title === "string" ? input.title : undefined,
+    body: typeof input.body === "string" ? input.body : undefined,
+  };
 }
 
 const PUBLIC_REPOSITORY = /^github\.com\/([a-z0-9-]+\/[a-z0-9._-]+)$/i;

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { compileRules } from "./rules.ts";
 
 const MAX_TEXT_LENGTH = 20_000;
 const MAX_LINES = 128;
@@ -15,13 +16,18 @@ export type BoundaryPolicySource = {
   positive: string;
   negative: string;
   behavior?: Partial<BoundaryBehavior>;
+  rules?: readonly BoundaryRuleSource[];
 };
 
-export type BoundaryRule = {
+export type BoundaryRuleSource = {
   kind: "include" | "exclude";
+  field?: "target" | "topic" | "path";
+  action?: string;
   pattern: string;
-  source: "user-reviewed";
+  source?: "user-reviewed";
 };
+
+export type BoundaryRule = BoundaryRuleSource & { source: "user-reviewed" };
 
 export type CompiledBoundaryPolicy = {
   version: 1;
@@ -77,16 +83,18 @@ export function compileBoundaryPolicy(source: BoundaryPolicySource): CompiledBou
     throw new Error("unsupported boundary behavior");
   }
 
-  const normalizedSource = JSON.stringify({ name, positive, negative, behavior });
-  return {
+  const rules = compileRules(source.rules);
+  // Preserve review tokens for policies without structured rules.
+  const normalizedSource = JSON.stringify({ name, positive, negative, behavior, rules: rules.length ? rules : undefined });
+  return Object.freeze({
     version: 1,
     name,
     positive: descriptionLines(positive),
     negative: descriptionLines(negative),
     behavior,
-    rules: [],
+    rules,
     sourceFingerprint: createHash("sha256").update(normalizedSource, "utf8").digest("hex"),
-  };
+  });
 }
 
 export function createPolicyState(source: BoundaryPolicySource): PolicyState {
@@ -103,23 +111,25 @@ export function reviewPolicy(state: PolicyState): PolicyState {
 }
 
 export function activateReviewedPolicy(state: PolicyState): PolicyState {
-  if (state.reviewedFingerprint !== state.compiled.sourceFingerprint) {
+  const compiled = compileBoundaryPolicy(state.source);
+  if (state.reviewedFingerprint !== compiled.sourceFingerprint || state.compiled.sourceFingerprint !== compiled.sourceFingerprint) {
     throw new Error("compiled boundary policy requires review before activation");
   }
-  const active = { ...state.compiled, reviewed: true as const };
+  const active = Object.freeze({ ...compiled, reviewed: true as const });
   ACTIVATED_POLICIES.add(active);
   return { ...state, active };
 }
 
 export function promoteReviewedRule(state: PolicyState, rule: BoundaryRule, reviewed: boolean): PolicyState {
-  if (!reviewed || state.active?.sourceFingerprint !== state.compiled.sourceFingerprint) {
+  if (!reviewed || !isActiveBoundaryPolicy(state.active) ||
+      state.active.sourceFingerprint !== compileBoundaryPolicy(state.source).sourceFingerprint) {
     throw new Error("rule promotion requires an active reviewed policy");
   }
-  const compiled = { ...state.compiled, rules: [...state.compiled.rules, { ...rule, source: "user-reviewed" as const }] };
-  const active = { ...compiled, reviewed: true as const };
-  ACTIVATED_POLICIES.add(active);
-  return { ...state, compiled, active };
+
+  const source = { ...state.source, rules: [...state.active.rules, rule] };
+  return activateReviewedPolicy(reviewPolicy(createPolicyState(source)));
 }
+
 function isPolicySource(value: unknown): value is BoundaryPolicySource {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   if (!("name" in value) || !("positive" in value) || !("negative" in value)) return false;

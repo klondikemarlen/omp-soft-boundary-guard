@@ -58,7 +58,7 @@ export class AuthorizationState {
     this.#externalQuestion = undefined;
   }
 
-  record(event: ToolResultEvent, acceptLegacyApproval = true): void {
+  record(event: ToolResultEvent, { acceptLegacyApproval = true } = {}): void {
     if (event.toolName !== "ask") return;
 
     const pending = this.#pending;

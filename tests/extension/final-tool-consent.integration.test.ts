@@ -81,6 +81,29 @@ test("when an exact retry reaches final dispatch twice, approves only the first 
   expect([first, second]).toEqual([undefined, expect.objectContaining({ block: true })]);
 });
 
+test("when a legacy Ask answer precedes a final GitHub write, requires the guard's own form", async () => {
+  // Arrange
+  const instance = installedFinalGuard();
+  const final = { ...update(external), masked: false };
+  instance.answer({
+    toolName: "ask",
+    input: {
+      questions: [{
+        id: "confirm_external_github_write",
+        question: `Allow one GitHub pull request update to ${external}?\nPR: "${final.input.pr}"\nTitle: "${final.input.title}"`,
+      }],
+    },
+    details: { selectedOptions: ["Approve"] },
+    isError: false,
+  });
+
+  // Act
+  const result = await instance.finalHandler(final, context(repository));
+
+  // Assert
+  expect(result).toMatchObject({ block: true, reason: expect.stringContaining("OMP ask confirmation requested") });
+});
+
 test("when the approved retry has a different final title, requires fresh consent", async () => {
   // Arrange
   const instance = installedFinalGuard();

@@ -254,7 +254,7 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
 
     pi.on("tool_result", (event) => {
       if (enforceRepositoryBoundary) {
-        authorization.record(event, !useFinalToolCall);
+        authorization.record(event, { acceptLegacyApproval: !useFinalToolCall });
       }
     });
 
@@ -272,21 +272,6 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
             : usageFeatureFor(action);
           recordUsage(feature);
         }
-        if (useFinalToolCall) {
-          if (masked && resolvedHandoff.action !== undefined &&
-            (options.enforce === true || policyCategory(resolvedHandoff.action) === "github")) {
-            return {
-              block: true,
-              reason: "Repository boundary cannot verify the final write with masked named secrets. Keep secrets out of the tool arguments and retry.",
-            };
-          }
-          if (revisedInput) {
-            return {
-              block: true,
-              reason: "Repository boundary cannot pin the final GitHub device write. Supply an explicit repo in the request and retry.",
-            };
-          }
-        }
 
         let checkoutRoot: string | undefined;
         if (enforceRepositoryBoundary && !shouldEnforceConfirmation(options.enforce, resolvedHandoff)) {
@@ -303,6 +288,22 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
             }
             authorization.resetFor(checkoutRoot, currentRepository);
             lastObservedCwd = context.cwd;
+          }
+        }
+
+        if (useFinalToolCall) {
+          if (masked && resolvedHandoff.action !== undefined &&
+            (options.enforce === true || policyCategory(resolvedHandoff.action) === "github")) {
+            return {
+              block: true,
+              reason: "Repository boundary cannot verify the final write with masked named secrets. Keep secrets out of the tool arguments and retry.",
+            };
+          }
+          if (revisedInput) {
+            return {
+              block: true,
+              reason: "Repository boundary cannot pin the final GitHub device write. Supply an explicit repo in the request and retry.",
+            };
           }
         }
 
@@ -344,6 +345,7 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
             return { block: true, reason: `${confirmationReason(handoff, event)} Approval UI is unavailable.` };
           }
           console.warn(`Soft boundary fail-open: approval UI unavailable for ${handoff.action} targeting ${handoff.target}.`);
+
           return inputResult(revisedInput);
         }
 

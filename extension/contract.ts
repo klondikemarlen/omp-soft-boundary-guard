@@ -6,6 +6,8 @@ export type ToolInput = Record<string, unknown>;
 
 export type ToolCallEvent = { toolName: string; input: ToolInput };
 
+type FinalToolCallEvent = ToolCallEvent & { masked: boolean };
+
 export type ToolResultEvent = {
   toolName: string;
   input: ToolInput;
@@ -13,8 +15,10 @@ export type ToolResultEvent = {
   isError: boolean;
 };
 
+export type ToolCallVeto = { block: true; reason: string };
+
 export type ToolCallResult =
-  | { block: true; reason: string }
+  | ToolCallVeto
   | { input: ToolInput }
   | undefined;
 
@@ -30,10 +34,17 @@ export type ToolCallHandler = (
   context: HookContext,
 ) => ToolCallResult | Promise<ToolCallResult>;
 
+export type FinalToolCallHandler = (
+  event: FinalToolCallEvent,
+  context: HookContext,
+) => ToolCallVeto | undefined | Promise<ToolCallVeto | undefined>;
+
 export type ToolResultHandler = (event: ToolResultEvent, context: HookContext) => void;
 
 export type ExtensionAPI = {
+  readonly supportsFinalToolCall?: true;
   on(event: "tool_call", handler: ToolCallHandler): void;
+  on(event: "tool_call_final", handler: FinalToolCallHandler): void;
   on(event: "tool_result", handler: ToolResultHandler): void;
   sendUserMessage(content: string, options: { deliverAs: "steer" | "followUp" }): void;
   registerCommand?(name: string, command: {

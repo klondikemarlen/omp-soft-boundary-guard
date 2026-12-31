@@ -8,6 +8,7 @@ import {
   type ExtensionAPI,
   type ToolCallHandler,
 } from "../../index.ts";
+import type { FinalToolCallHandler } from "../../extension/contract.ts";
 import type { AskPayload } from "../../guard/ask.ts";
 
 export const current = "klondikemarlen/omp-soft-boundary-guard";
@@ -23,14 +24,21 @@ export type Guard = {
 
 type GuardInstaller = (pi: ExtensionAPI) => void;
 
-function captureGuard(install: GuardInstaller, sendUserMessage?: ExtensionAPI["sendUserMessage"]): Guard {
+function captureGuard(
+  install: GuardInstaller,
+  sendUserMessage?: ExtensionAPI["sendUserMessage"],
+  supportsFinalToolCall?: true,
+): Guard & { finalHandler: FinalToolCallHandler } {
   let handler: ToolCallHandler | undefined;
+  let finalHandler: FinalToolCallHandler | undefined;
   let resultHandler: Guard["answer"] | undefined;
   const messages: string[] = [];
   const deliveries: Guard["deliveries"] = [];
   install({
-    on: ((event: string, registered: ToolCallHandler | Guard["answer"]) => {
+    supportsFinalToolCall,
+    on: ((event: string, registered: ToolCallHandler | FinalToolCallHandler | Guard["answer"]) => {
       if (event === "tool_call") handler = registered as ToolCallHandler;
+      else if (event === "tool_call_final") finalHandler = registered as FinalToolCallHandler;
       else resultHandler = registered as Guard["answer"];
     }) as never,
     sendUserMessage: (message, options) => {
@@ -41,6 +49,7 @@ function captureGuard(install: GuardInstaller, sendUserMessage?: ExtensionAPI["s
   });
   return {
     handler: handler!,
+    finalHandler: finalHandler!,
     answer: (event) => resultHandler!(event),
     messages,
     deliveries,
@@ -53,6 +62,10 @@ export function guard(options?: BoundaryGuardOptions): Guard {
 
 export function installedGuard(sendUserMessage?: ExtensionAPI["sendUserMessage"]): Guard {
   return captureGuard(repositoryBoundaryGuard, sendUserMessage);
+}
+
+export function installedFinalGuard() {
+  return captureGuard(repositoryBoundaryGuard, undefined, true);
 }
 
 export function checkout(remote: string | null = `https://github.com/${current}.git`, root = "/tmp") {

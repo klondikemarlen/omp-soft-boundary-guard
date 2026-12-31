@@ -19,7 +19,7 @@ For a recognized `gh api` write with `{owner}` or `{repo}` in the endpoint's rep
 
 For native `pr_update`, use a full `https://github.com/OWNER/REPO/pull/NUMBER` URL, or a PR number and a qualified `github.com/OWNER/REPO` repository. The guard compares the verified destination to the invoking repository. When it cannot verify the destination, it stops with corrective guidance instead of asking you to approve a guess. This repository check is separate from OMP’s execution approval.
 
-Apart from the exceptions above, read-only operations, unknown or malformed operations, dynamic or ambiguous commands, unresolved paths, unresolved repositories, missing checkout information, unavailable UI, and guard errors fail open. This is approval protection for supported operations, not a hard execution sandbox. The underlying tool remains responsible for validating anything the guard cannot classify confidently.
+Apart from the exceptions above, read-only operations, unknown or malformed operations, dynamic or ambiguous commands, unresolved paths, unresolved repositories, and missing checkout information are not blocked. This is approval protection for supported operations, not a hard execution sandbox. The underlying tool remains responsible for validating anything the guard cannot classify confidently.
 Static GraphQL queries and every GraphQL mutation pass through without a warning when their target cannot be resolved.
 
 The current built-in boundary is the invoking session's normalized GitHub `origin`, or its canonical Git root when no GitHub origin exists. Tool `cwd` starts execution; supported shell `cd` changes apply to subsequent command segments, and literal Git `-C` and `-c` options are preserved for target-side Git queries. None of these redefine the invoking boundary. The installed extension uses `createRepositoryBoundaryGuard({ enforce: "github" })`. Programmatic callers can use `{ enforce: true }` for all recognized external mutation categories, or `{ enforce: false }` (also the factory default) for warnings only. Advisory-only mode does not provide approval protection.
@@ -85,6 +85,10 @@ omp plugin install github:klondikemarlen/omp-soft-boundary-guard
 ```
 
 After installing or reinstalling, start a new OMP process before retesting. Reloading extensions does not replace a module already loaded by the process.
+
+On hosts with [`tool_call_final`](https://github.com/can1357/oh-my-pi/blob/v19.9.1/docs/extensions.md#tool-lifecycle), the guard checks the arguments OMP hands to a registered tool, after any input revisions and host approval. A host denial still wins. If a recognized GitHub write needs consent but no approval UI is available, the call stops. A recognized GitHub write with masked named secrets in the final arguments also stops without offering an approval; keep secrets out of the arguments. Use an explicit `repo` if a revision leaves a GitHub device write without a pinned destination.
+
+Registering the final check disables speculative task launches in OMP. Host-native actions outside tool dispatch and arguments that a replacement tool subsequently passes via `ctx.invokeTool` are outside the check. Hosts without the hook keep the original pre-execution path, including fail-open behavior when approval UI is unavailable or the guard fails.
 
 Confirmation uses OMP's HTML-form Ask API (verified with OMP 18.18.7). Submit the generated form unchanged: approval binds its exact HTML and named answer to the pending invocation. Reject is preselected; cancellation, tool errors, malformed answers, and timeout submissions never grant approval. An unrelated form cannot approve a pending write. Hosts exposing only the older `questions[]` Ask API must upgrade before using this confirmation flow; do not translate the form into a different prompt.
 

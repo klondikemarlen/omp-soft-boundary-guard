@@ -58,7 +58,7 @@ export class AuthorizationState {
     this.#externalQuestion = undefined;
   }
 
-  record(event: ToolResultEvent): void {
+  record(event: ToolResultEvent, acceptLegacyApproval = true): void {
     if (event.toolName !== "ask") return;
 
     const pending = this.#pending;
@@ -73,7 +73,7 @@ export class AuthorizationState {
       }
       return;
     }
-    if (event.isError) return;
+    if (event.isError || !acceptLegacyApproval) return;
 
     const externalQuestion = approvedExternalQuestion(event.input, event.details);
     const submittedQuestion =

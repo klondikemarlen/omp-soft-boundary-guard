@@ -2,13 +2,14 @@ import type { AdvisoryRecorder } from "../boundary/advisory.ts";
 import type { BoundaryClassifier, BoundaryClassificationResult } from "../boundary/classifier.ts";
 import { createOmpBoundaryClassifier } from "../boundary/omp-classifier.ts";
 import { isActiveBoundaryPolicy, type ActiveBoundaryPolicy } from "../boundary/policy.ts";
-import type { ExtensionAPI, HookContext, ToolCallEvent, ToolCallResult, ToolInput } from "./contract.ts";
+import type { ExtensionAPI, HookContext, ToolCallEvent, ToolCallResult, ToolCallVeto, ToolInput } from "./contract.ts";
 import { AuthorizationState } from "./authorization-state.ts";
 import { checkoutOriginRepository, currentCheckoutRoot } from "../git/current-checkout.ts";
 import { retryIdentity } from "../guard/authorization-key.ts";
 import { externalConfirmationQuestionId, submittedConfirmationQuestion } from "../guard/approved-confirmation.ts";
 import { askHandoff, type RepositoryMutationHandoff } from "../guard/ask.ts";
 import type { BoundaryCategory } from "../guard/confirmation-question.ts";
+import { githubHandoff } from "../guard/github-handoff.ts";
 import { repositoryMutationHandoff } from "../guard/handoff.ts";
 import { recordClassifierUsage, recordUsage, usageFeatureFor } from "../usage/local-usage.ts";
 
@@ -170,24 +171,17 @@ function requestConfirmation(
   pi: ExtensionAPI,
   handoff: AskHandoff,
   event: { toolName: string; input: Record<string, unknown> },
-  hasUI: boolean | undefined,
   identity: string,
-  revisedInput?: ToolInput,
-): ToolCallResult {
+): ToolCallVeto | undefined {
   const reason = confirmationReason(handoff, event);
-  if (!hasUI) {
-    console.warn(`Soft boundary fail-open: approval UI unavailable for ${handoff.action} targeting ${handoff.target}.`);
-    return inputResult(revisedInput);
-  }
-
   const authorizationResult = authorization.consume(handoff.fingerprint);
-  if (authorizationResult === "authorized") return inputResult(revisedInput);
+  if (authorizationResult === "authorized") return undefined;
   if (authorizationResult === "rejected") {
     return { block: true, reason: `${reason} The previous confirmation was not approved; no duplicate confirmation was requested.` };
   }
 
   const question = handoff.question;
-  if (authorization.consumeExternal(question)) return inputResult(revisedInput);
+  if (authorization.consumeExternal(question)) return undefined;
 
   const authorizationDetail = authorizationResult === "unsupported"
     ? " The previous Ask result was cancelled, failed, timed out, or unsupported; no approval was recorded. A new confirmation is required."
@@ -218,6 +212,7 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
   return (pi) => {
     const authorization = new AuthorizationState();
     const enforceRepositoryBoundary = options.enforce === true || options.enforce === "github";
+    const useFinalToolCall = enforceRepositoryBoundary && pi.supportsFinalToolCall === true;
     let lastObservedCwd: string | undefined;
     let reportedDisabledClassifier = false;
 
@@ -259,11 +254,11 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
 
     pi.on("tool_result", (event) => {
       if (enforceRepositoryBoundary) {
-        authorization.record(event);
+        authorization.record(event, { acceptLegacyApproval: !useFinalToolCall });
       }
     });
 
-    pi.on("tool_call", async (event, context): Promise<ToolCallResult> => {
+    async function checkToolCall(event: ToolCallEvent, context: HookContext, masked = false): Promise<ToolCallResult> {
       let revisedInput: ToolInput | undefined;
       try {
         const configuredPolicy = context.boundaryPolicy ?? options.policy;
@@ -277,11 +272,12 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
             : usageFeatureFor(action);
           recordUsage(feature);
         }
+
         let checkoutRoot: string | undefined;
         if (enforceRepositoryBoundary && !shouldEnforceConfirmation(options.enforce, resolvedHandoff)) {
           const mayAffectLiveState = authorization.hasLiveState &&
             (resolvedHandoff.action !== undefined || context.cwd !== lastObservedCwd);
-          const isExternalAsk = event.toolName === "ask" &&
+          const isExternalAsk = !useFinalToolCall && event.toolName === "ask" &&
             submittedConfirmationQuestion(event.input, externalConfirmationQuestionId) !== undefined;
           if (mayAffectLiveState || isExternalAsk) {
             const observedRoot = currentCheckoutRoot(context.cwd);
@@ -292,6 +288,22 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
             }
             authorization.resetFor(checkoutRoot, currentRepository);
             lastObservedCwd = context.cwd;
+          }
+        }
+
+        if (useFinalToolCall) {
+          if (masked && resolvedHandoff.action !== undefined &&
+            (options.enforce === true || policyCategory(resolvedHandoff.action) === "github")) {
+            return {
+              block: true,
+              reason: "Repository boundary cannot verify the final write with masked named secrets. Keep secrets out of the tool arguments and retry.",
+            };
+          }
+          if (revisedInput) {
+            return {
+              block: true,
+              reason: "Repository boundary cannot pin the final GitHub device write. Supply an explicit repo in the request and retry.",
+            };
           }
         }
 
@@ -327,13 +339,42 @@ export function createRepositoryBoundaryGuard(options: BoundaryGuardOptions = {}
         checkoutRoot ??= currentCheckoutRoot(context.cwd) ?? context.cwd;
         authorization.resetFor(checkoutRoot, reportedCurrentRepository(resolvedHandoff));
         lastObservedCwd = context.cwd;
+
+        if (!context.hasUI) {
+          if (useFinalToolCall) {
+            return { block: true, reason: `${confirmationReason(handoff, event)} Approval UI is unavailable.` };
+          }
+          console.warn(`Soft boundary fail-open: approval UI unavailable for ${handoff.action} targeting ${handoff.target}.`);
+
+          return inputResult(revisedInput);
+        }
+
         const identity = retryIdentity(event.toolName, event.input, context.cwd);
         const cachedHandoff = reusableHandoff(authorization, identity, handoff);
-        return requestConfirmation(authorization, pi, cachedHandoff ?? handoff, event, context.hasUI, identity, revisedInput);
-      } catch {
+        return requestConfirmation(authorization, pi, cachedHandoff ?? handoff, event, identity) ?? inputResult(revisedInput);
+      } catch (error) {
+        if (useFinalToolCall) throw error;
+
         recordGuardFailure(options.recorder, event);
         return inputResult(revisedInput);
       }
+    }
+
+    if (!useFinalToolCall) {
+      pi.on("tool_call", checkToolCall);
+      return;
+    }
+
+    // Pin implicit device destinations while the host still allows input changes.
+    pi.on("tool_call", (event, context) => {
+      if (event.toolName !== "write" || event.input.path !== "xd://github") return undefined;
+
+      return inputResult(githubHandoff(event, context.cwd).input);
+    });
+
+    pi.on("tool_call_final", async (event, context) => {
+      const result = await checkToolCall(event, context, event.masked);
+      return result && "block" in result ? result : undefined;
     });
   };
 }

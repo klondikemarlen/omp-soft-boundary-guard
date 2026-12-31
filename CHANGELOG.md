@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.2.0
+
+- On OMP hosts with final tool checks, repository consent reviews the arguments that will run, after other extensions revise them. One approval still permits only one exact retry. Older hosts keep the existing consent flow.
+
 ## 5.1.0
 
 - Reviewed repository, operation, topic and file rules can resolve writes without a model call. Use `/skill:soft-boundary-guard-policy` to draft and inspect a policy. Existing prose-only policies keep their review tokens.
